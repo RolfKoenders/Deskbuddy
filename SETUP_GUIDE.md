@@ -70,7 +70,7 @@ The configurator is a local Python web app that handles WiFi credentials, locati
 python3 configurator.py
 ```
 
-Then open [http://localhost:8765](http://localhost:8765).
+Then open [http://localhost:5000](http://localhost:5000).
 
 From there you can:
 

@@ -729,16 +729,21 @@ function loadFormUI() {
   document.getElementById('s-ssid').value     = config.wifi_ssid || '';
   document.getElementById('s-pass').value     = config.wifi_pass || '';
   document.getElementById('s-location').value = config.location  || '';
-  document.getElementById('s-lat').value      = config.lat       || '';
-  document.getElementById('s-lng').value      = config.lng       || '';
+  document.getElementById('s-lat').value      = config.lat       ?? '';
+  document.getElementById('s-lng').value      = config.lng       ?? '';
+}
+
+function numberOr(id, fallback) {
+  const n = parseFloat(document.getElementById(id).value);
+  return Number.isNaN(n) ? fallback : n;
 }
 
 function collectForm() {
   config.wifi_ssid = document.getElementById('s-ssid').value;
   config.wifi_pass = document.getElementById('s-pass').value;
   config.location  = document.getElementById('s-location').value || 'Amsterdam';
-  config.lat       = parseFloat(document.getElementById('s-lat').value) || 52.3676;
-  config.lng       = parseFloat(document.getElementById('s-lng').value) || 4.9041;
+  config.lat       = numberOr('s-lat', 52.3676);
+  config.lng       = numberOr('s-lng', 4.9041);
 }
 
 function saveConfig() {

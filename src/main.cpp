@@ -806,9 +806,28 @@ static String htmlEscape(const String& s) {
     else if (c == '<') out += "&lt;";
     else if (c == '>') out += "&gt;";
     else if (c == '"') out += "&quot;";
+    else if (c == '\'') out += "&#39;";
     else out += c;
   }
   return out;
+}
+
+// A quoted, escaped JSON string. Also safe as a JavaScript string inside <script>.
+static String jsonString(const String& s) {
+  JsonDocument doc;
+  doc.set(s);
+  String out;
+  serializeJson(doc, out);
+  out.replace("<", "\\u003c");
+  return out;
+}
+
+// The note in a POST body: {"text":"..."}, {"msg":"..."} or plain text.
+static String noteFromBody(const String& body) {
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc.is<JsonObject>()) return body;
+  const char* text = doc["text"] | doc["msg"].as<const char*>();
+  return text ? String(text) : String("");
 }
 
 static String cssColorFrom565(uint16_t color) {
@@ -1184,7 +1203,7 @@ void loadStoredSettings() {
     habitName[i]     = prefs.getString((k + "n").c_str(), habitName[i]);
     habitStreak[i]   = prefs.getInt((k + "s").c_str(), 0);
     habitsEnabled[i] = prefs.getBool((k + "e").c_str(), false);
-    habitDone[i]     = false;  // always reset done state on boot
+    habitDone[i]     = prefs.getBool((k + "d").c_str(), false);  // checkMidnightHabitReset clears it on a new day
   }
   habitLastDate      = prefs.getString("habDate", "");
   ambientColorEnabled = prefs.getBool("ambColor", false);
@@ -3324,11 +3343,11 @@ void handleRoot() {
   page += "<div class='panel' data-panel='ha'>";
   page += "<button type='button' class='panel-toggle' aria-expanded='true'><h2>Home Assistant</h2><span class='panel-chevron'>&#9662;</span></button>";
   page += "<div class='panel-body'>";
-  page += "<p>Connect to your local Home Assistant. The token never leaves your network.</p>";
+  page += "<p>Connect to your local Home Assistant. The token never leaves your network. Empty the URL to remove the token.</p>";
   page += "<div class='settings-block'><span class='settings-title'>Connection</span>";
   page += "<div class='grid'>";
   page += "<div><label class='label'>HA URL</label><input name='haUrl' value='" + htmlEscape(haUrl) + "' placeholder='http://homeassistant.local:8123'></div>";
-  page += "<div><label class='label'>Long-lived access token</label><input type='password' name='haToken' value='" + htmlEscape(haToken) + "' placeholder='eyJ...'></div>";
+  page += "<div><label class='label'>Long-lived access token</label><input type='password' name='haToken' autocomplete='off' placeholder='" + String(haToken.length() > 0 ? "Saved. Leave empty to keep it" : "eyJ...") + "'></div>";
   page += "</div></div>";
   page += "<div class='settings-block'><span class='settings-title'>Sensors (4 slots)</span><div class='settings-desc'>Entity IDs like sensor.office_temperature. Value + unit shown automatically.</div>";
   page += "<div class='grid'>";
@@ -3374,7 +3393,7 @@ void handleRoot() {
     if (stickyNote[i].length() == 0) continue;
     page += "<div style='display:flex;align-items:center;gap:8px;margin-bottom:6px;padding:8px 10px;background:#0b1220;border:1px solid #38bdf830;border-radius:8px;'>";
     page += "<span style='flex:1;font-size:13px;color:#edf2f7;'>" + htmlEscape(stickyNote[i]) + "</span>";
-    page += "<a href='/api/note/clear?id=" + String(i) + "' style='color:#f87171;font-size:11px;text-decoration:none;' onclick=\"fetch('/api/note/clear',{method:'POST',body:'{\\\"id\\\":"+String(i)+"}',headers:{'Content-Type':'application/json'}});this.closest('div').remove();return false;\">&#10005;</a>";
+    page += "<a href='#' style='color:#f87171;font-size:11px;text-decoration:none;' onclick=\"fetch('/api/note/clear?id=" + String(i) + "',{method:'POST'});this.closest('div').remove();return false;\">&#10005;</a>";
     page += "</div>";
   }
   page += "<div style='display:flex;gap:8px;margin-top:8px;'>";
@@ -3463,7 +3482,7 @@ void handleRoot() {
   page += "var wdgLabels={week:'Week',timer:'Timer',rain:'Rain',outdoor:'Outdoor',kp:'KP Index',uv:'UV Index',wind:'Wind',sun:'Sun',hydration:'Hydration',habits:'Habits',countdown:'Countdown'";
   for (int i = 0; i < HA_SENSOR_COUNT; i++) {
     String lbl = haSensorLabel[i].length() > 0 ? haSensorLabel[i] : ("HA Sensor " + String(i + 1));
-    page += ",ha" + String(i + 1) + ":'" + lbl + "'";
+    page += ",ha" + String(i + 1) + ":" + jsonString(lbl);
   }
   page += "};";
   page += "var dragKey=null,dragFrom=null;";
@@ -3605,7 +3624,9 @@ void handleSave() {
 
   // Home Assistant
   if (server.hasArg("haUrl"))   { haUrl   = server.arg("haUrl");   haUrl.trim();   prefs.putString("haUrl", haUrl); }
-  if (server.hasArg("haToken")) { haToken = server.arg("haToken"); haToken.trim(); prefs.putString("haToken", haToken); }
+  if (server.hasArg("haToken")) { String t = server.arg("haToken"); t.trim(); if (t.length() > 0) haToken = t; }
+  if (haUrl.length() == 0) haToken = "";
+  prefs.putString("haToken", haToken);
   for (int i = 0; i < HA_SENSOR_COUNT; i++) {
     if (server.hasArg("haSe"+String(i))) { haSensorEntity[i] = server.arg("haSe"+String(i)); haSensorEntity[i].trim(); prefs.putString(("haSe"+String(i)).c_str(), haSensorEntity[i]); }
     if (server.hasArg("haSl"+String(i))) { haSensorLabel[i]  = server.arg("haSl"+String(i)); prefs.putString(("haSl"+String(i)).c_str(), haSensorLabel[i]); }
@@ -3685,15 +3706,7 @@ void handleSave() {
 // ── Sticky Notes API ─────────────────────────────────────────
 void handleApiNote() {
   if (server.method() == HTTP_POST) {
-    String body = server.arg("plain");
-    // Accept JSON {"msg":"..."} or plain text
-    String msg = body;
-    int mStart = body.indexOf("\"msg\"");
-    if (mStart >= 0) {
-      int q1 = body.indexOf('"', mStart + 5);
-      int q2 = body.indexOf('"', q1 + 1);
-      if (q1 >= 0 && q2 > q1) msg = body.substring(q1 + 1, q2);
-    }
+    String msg = noteFromBody(server.arg("plain"));
     msg.trim();
     if (msg.length() > 0) {
       // Shift notes down, add new at top
@@ -3723,7 +3736,7 @@ void handleApiNote() {
     String json = "[";
     for (int i = 0; i < STICKY_COUNT; i++) {
       if (i > 0) json += ",";
-      json += "\"" + stickyNote[i] + "\"";
+      json += jsonString(stickyNote[i]);
     }
     json += "]";
     server.send(200, "application/json", json);
@@ -3802,7 +3815,7 @@ void setupWebServer() {
   server.on("/update", HTTP_POST,
     []() {
       server.sendHeader("Connection", "close");
-      server.send(200, "text/plain", Update.hasError() ? "Update failed" : "OK. Rebooting...");
+      server.send(Update.hasError() ? 500 : 200, "text/plain", Update.hasError() ? "Update failed" : "OK. Rebooting...");
       delay(300);
       ESP.restart();
     },
