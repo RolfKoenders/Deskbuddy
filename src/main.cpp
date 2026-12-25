@@ -31,7 +31,6 @@ const int ROT = 0;  // offset_rotation=2 in LGFX_config handles the physical fli
 const bool INV = false;
 
 #define TOUCH_CS  33
-#define TOUCH_IRQ 36
 
 static const int T_SCK  = 25;
 static const int T_MISO = 39;
@@ -82,7 +81,6 @@ uint16_t COL_ACCENT    = 0x2914;
 const uint16_t COL_GREEN  = 0xF81F;
 const uint16_t COL_YELLOW = 0xF800;
 const uint16_t COL_RED    = 0xFFE0;
-const uint16_t COL_BLUE   = 0x03FF;
 
 String textColorKey = "standard";
 String unitKey = "metric"; // metric = C/mm, imperial = F/in
@@ -101,10 +99,6 @@ const int HOME_GRID_Y1 = 120;
 const int HOME_GRID_Y2 = 198;
 const int HOME_WIDGET_H = 70;
 
-const int HOME_TIMER_X = 124;
-const int HOME_TIMER_Y = HOME_GRID_Y1;
-const int HOME_TIMER_W = 108;
-const int HOME_TIMER_H = HOME_WIDGET_H;
 const int TIMER_MENU_X = 20;
 const int TIMER_MENU_Y = 68;
 const int TIMER_MENU_W = 200;
@@ -186,8 +180,6 @@ bool dataDirty = true;
 
 // cache
 String cacheClock = "";
-String cacheTemp = "";
-String cacheRain = "";
 String cacheFocusTimer = "";
 String cacheTimerMenu = "";
 String cacheTimerDone = "";
@@ -270,16 +262,6 @@ HomeWidgetType homeWidgetFromKey(const String& key) {
   if (key == "ha4")        return HOME_WIDGET_HA4;
   if (key == "countdown")  return HOME_WIDGET_COUNTDOWN;
   return HOME_WIDGET_WEEK;
-}
-
-const char* homeSlotLabel(int slot) {
-  switch (slot) {
-    case 0: return "Top left";
-    case 1: return "Top right";
-    case 2: return "Bottom left";
-    case 3: return "Bottom right";
-    default: return "Slot";
-  }
 }
 
 const char* timezonePosixByKey(const String& key) {
@@ -409,30 +391,6 @@ void getHomeSlotRect(int slot, int& x, int& y, int& w, int& h) {
   h = HOME_WIDGET_H;
 }
 
-void appendHomeWidgetOptions(String& page, const String& selectedKey) {
-  const HomeWidgetType types[] = {
-    HOME_WIDGET_WEEK,
-    HOME_WIDGET_TIMER,
-    HOME_WIDGET_RAIN,
-    HOME_WIDGET_OUTDOOR,
-    HOME_WIDGET_KP,
-    HOME_WIDGET_UV,
-    HOME_WIDGET_WIND,
-    HOME_WIDGET_SUN
-  };
-
-  for (HomeWidgetType type : types) {
-    const char* key = homeWidgetKey(type);
-    page += "<option value='";
-    page += key;
-    page += "'";
-    if (selectedKey == key) page += " selected";
-    page += ">";
-    page += homeWidgetLabel(type);
-    page += "</option>";
-  }
-}
-
 void clearHomeSlotCaches() {
   for (int i = 0; i < HOME_SLOT_COUNT; i++) {
     cacheHomeSlots[i] = "";
@@ -515,7 +473,6 @@ static int habitsDoneCount() {
 int    hydrationCount   = 0;
 int    hydrationGoal    = 8;
 String hydrationDate    = "";  // "YYYYMMDD"
-String cacheHydration   = "";
 
 // =========================================================
 // COUNTDOWN WIDGET
@@ -581,8 +538,6 @@ String cacheMove     = "";
 // =========================================================
 // SLEEP / BACKLIGHT
 // =========================================================
-const int BACKLIGHT_PIN = 21;
-
 bool sleepDimmed = false;
 bool sleepOff = false;
 bool manualDimMode = false;
@@ -2483,7 +2438,6 @@ void checkMidnightHabitReset() {
     hydrationDate  = String(today);
     prefs.putInt("hydCount", 0);
     prefs.putString("hydDate", hydrationDate);
-    cacheHydration = "";
   }
 
   habitLastDate = String(today);
@@ -2879,12 +2833,7 @@ bool handleFocusMenuTouch(int x, int y) {
   }
 
   if ((focusTimerRunning || focusTimerFinished) && x >= 44 && x < 196 && y >= 224 && y < 250) {
-    if (focusTimerRunning || focusTimerFinished) {
-      resetFocusTimer();
-    } else {
-      focusMenuOpen = false;
-      cacheTimerMenu = "";
-    }
+    resetFocusTimer();
     pageDirty = true;
     return true;
   }

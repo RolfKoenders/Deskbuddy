@@ -64,7 +64,7 @@ pio device monitor
 
 ## 4. Flash: Configurator {#configurator}
 
-The configurator is a local Python web app that handles WiFi credentials, location, feature flags, building, and flashing — all from your browser.
+The configurator is a local Python web app that handles WiFi credentials, location, building, and flashing — all from your browser.
 
 ```bash
 python3 configurator.py
@@ -76,7 +76,6 @@ From there you can:
 
 - Set WiFi SSID and password (written to `secrets.h`, never committed)
 - Set your location (city name, latitude, longitude)
-- Enable optional feature modules
 - **Compile** — build the firmware only
 - **Compile & Flash** — build and upload over USB
 - **Flash OTA** — push the last compiled firmware to the device over WiFi (no USB needed)
