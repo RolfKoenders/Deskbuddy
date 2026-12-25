@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """Deskbuddy Configurator — local build system & feature manager"""
 
-import os, json, subprocess, threading, queue, time
+import json, subprocess, threading, queue
 import urllib.request, uuid
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 PROJECT_DIR = Path(__file__).parent
 CONFIG_FILE  = PROJECT_DIR / "deskbuddy_config.json"
 SECRETS_H    = PROJECT_DIR / "include" / "secrets.h"
-PIO_INI      = PROJECT_DIR / "platformio.ini"
 PORT         = 5000
 
 DEFAULT_CONFIG = {
@@ -25,25 +24,6 @@ DEFAULT_CONFIG = {
     "units":       "metric",
     "region":      "europe",
     "nickname":    "",
-    "modules": {
-        "sticky_notes_api":  False,
-        "get_note_api":      False,
-        "ha_sensors":        False,
-        "ha_webhooks":       False,
-        "ha_scenes":         False,
-        "ha_now_playing":    False,
-        "habit_tracker":     False,
-        "hydration_tracker": False,
-        "context_clock":     False,
-        "wfh_commute":       False,
-        "eye_break":         False,
-        "movement_reminder": False,
-        "lunar_phase":       False,
-        "daily_quote":       False,
-        "ghost_mode":        False,
-        "ambient_color":     False,
-        "tamagotchi":        False,
-    }
 }
 
 # ── Build state ─────────────────────────────────────────────────────────────
@@ -91,7 +71,6 @@ def load_config() -> dict:
             saved = json.loads(CONFIG_FILE.read_text())
             cfg = json.loads(json.dumps(DEFAULT_CONFIG))
             cfg.update({k: v for k, v in saved.items() if k != "modules"})
-            cfg["modules"].update(saved.get("modules", {}))
             return cfg
         except: pass
     return json.loads(json.dumps(DEFAULT_CONFIG))
@@ -99,7 +78,6 @@ def load_config() -> dict:
 def save_config(cfg: dict):
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
     _patch_secrets_h(cfg)
-    _patch_pio_ini(cfg)
 
 def _c_string(s: str) -> str:
     """A quoted C string literal. JSON escapes quotes and backslashes the same way."""
@@ -120,27 +98,6 @@ def _patch_secrets_h(cfg: dict):
         f'#define DEFAULT_LOCATION {_c_string(loc)}\n'
     )
     SECRETS_H.write_text(content)
-
-def _patch_pio_ini(cfg: dict):
-    if not PIO_INI.exists():
-        return
-    lines = PIO_INI.read_text().splitlines()
-    # Remove existing build_flags and feature defines
-    lines = [l for l in lines if not l.strip().startswith("-DFEATURE_")]
-    # Remove trailing empty build_flags line
-    if lines and lines[-1].strip() == "build_flags =":
-        lines = lines[:-1]
-
-    flags = []
-    for mod, enabled in cfg.get("modules", {}).items():
-        if enabled:
-            flags.append(f"    -DFEATURE_{mod.upper()}")
-
-    if flags:
-        lines.append("build_flags =")
-        lines.extend(flags)
-
-    PIO_INI.write_text("\n".join(lines) + "\n")
 
 # ── HTTP handler ─────────────────────────────────────────────────────────────
 class Handler(BaseHTTPRequestHandler):
