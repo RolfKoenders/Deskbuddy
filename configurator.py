@@ -12,6 +12,7 @@ PROJECT_DIR = Path(__file__).parent
 CONFIG_FILE  = PROJECT_DIR / "deskbuddy_config.json"
 SECRETS_H    = PROJECT_DIR / "include" / "secrets.h"
 PIO_INI      = PROJECT_DIR / "platformio.ini"
+PORT         = 5000
 
 DEFAULT_CONFIG = {
     "wifi_ssid":   "",
@@ -100,6 +101,10 @@ def save_config(cfg: dict):
     _patch_secrets_h(cfg)
     _patch_pio_ini(cfg)
 
+def _c_string(s: str) -> str:
+    """A quoted C string literal. JSON escapes quotes and backslashes the same way."""
+    return json.dumps(s, ensure_ascii=False)
+
 def _patch_secrets_h(cfg: dict):
     ssid = cfg.get("wifi_ssid", "")
     pwd  = cfg.get("wifi_pass", "")
@@ -108,11 +113,11 @@ def _patch_secrets_h(cfg: dict):
     loc  = cfg.get("location", "Amsterdam")
     content = (
         "#pragma once\n\n"
-        f'#define WIFI_SSID "{ssid}"\n'
-        f'#define WIFI_PASS "{pwd}"\n\n'
+        f'#define WIFI_SSID {_c_string(ssid)}\n'
+        f'#define WIFI_PASS {_c_string(pwd)}\n\n'
         f"#define DEFAULT_LAT      {lat:.4f}f\n"
         f"#define DEFAULT_LNG      {lng:.4f}f\n"
-        f'#define DEFAULT_LOCATION "{loc}"\n'
+        f'#define DEFAULT_LOCATION {_c_string(loc)}\n'
     )
     SECRETS_H.write_text(content)
 
@@ -147,7 +152,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", len(body))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
 
@@ -155,14 +159,19 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         return json.loads(self.rfile.read(length)) if length else {}
 
-    def do_OPTIONS(self):
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
+    def from_own_page(self) -> bool:
+        """Only the page this server shows may use it: it holds the WiFi password. Other sites can reach
+        localhost too, by a request from their page (Origin) or a DNS name that points here (Host)."""
+        own = {f"{host}:{PORT}" for host in ("localhost", "127.0.0.1")}
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") in own and (origin is None or origin.removeprefix("http://") in own):
+            return True
+        self.send_json(403, {"error": "forbidden"})
+        return False
 
     def do_GET(self):
+        if not self.from_own_page():
+            return
         path = urlparse(self.path).path
 
         if path == "/":
@@ -181,7 +190,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Accel-Buffering", "no")
-            self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             try:
                 while True:
@@ -201,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        if not self.from_own_page():
+            return
         path = urlparse(self.path).path
 
         if path == "/api/config":
@@ -240,7 +250,12 @@ class Handler(BaseHTTPRequestHandler):
                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
                     method="POST"
                 )
-                urllib.request.urlopen(req, timeout=60)
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    answer = resp.read().decode(errors="replace")
+                # Older firmware answers 200 for a failed update.
+                if "failed" in answer:
+                    self.send_json(502, {"error": f"The device did not accept the firmware: {answer}"})
+                    return
                 self.send_json(200, {"ok": True})
             except Exception as e:
                 self.send_json(500, {"error": str(e)})
@@ -805,8 +820,8 @@ function loadSettingsUI() {
   document.getElementById('s-ssid').value     = config.wifi_ssid  || '';
   document.getElementById('s-pass').value     = config.wifi_pass  || '';
   document.getElementById('s-location').value = config.location   || '';
-  document.getElementById('s-lat').value      = config.lat        || '';
-  document.getElementById('s-lng').value      = config.lng        || '';
+  document.getElementById('s-lat').value      = config.lat        ?? '';
+  document.getElementById('s-lng').value      = config.lng        ?? '';
   document.getElementById('s-nickname').value = config.nickname   || '';
   document.getElementById('s-timezone').value = config.timezone   || 'europe_central';
   document.getElementById('s-units').value    = config.units      || 'metric';
@@ -814,13 +829,18 @@ function loadSettingsUI() {
   updateDeviceLinks();
 }
 
+function numberOr(id, fallback) {
+  const n = parseFloat(document.getElementById(id).value);
+  return Number.isNaN(n) ? fallback : n;
+}
+
 function collectSettings() {
   config.device_ip  = document.getElementById('s-ip').value.trim();
   config.wifi_ssid  = document.getElementById('s-ssid').value;
   config.wifi_pass  = document.getElementById('s-pass').value;
   config.location   = document.getElementById('s-location').value;
-  config.lat        = parseFloat(document.getElementById('s-lat').value) || 52.52;
-  config.lng        = parseFloat(document.getElementById('s-lng').value) || 13.405;
+  config.lat        = numberOr('s-lat', 52.3676);
+  config.lng        = numberOr('s-lng', 4.9041);
   config.nickname   = document.getElementById('s-nickname').value;
   config.timezone   = document.getElementById('s-timezone').value;
   config.units      = document.getElementById('s-units').value;
@@ -956,11 +976,10 @@ fetch('/api/config')
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    port = 5000
-    server = ThreadedHTTPServer(("", port), Handler)
+    server = ThreadedHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"\n  🖥  Deskbuddy Configurator")
     print(f"  ──────────────────────────────")
-    print(f"  Open → http://localhost:{port}")
+    print(f"  Open → http://localhost:{PORT}")
     print(f"  Stop → Ctrl+C\n")
     try:
         server.serve_forever()
